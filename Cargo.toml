@@ -3,6 +3,9 @@ name = "flux-ffi"
 version = "0.1.0"
 edition = "2021"
 description = "Unified C FFI layer for fleet math functions"
+license = "MIT"
+repository = "https://github.com/SuperInstance/flux-ffi"
+readme = "README.md"
 build = "build.rs"
 
 [lib]
