@@ -1,0 +1,12 @@
+[package]
+name = "flux-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "Unified C FFI layer for fleet math functions"
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[build-dependencies]
+cbindgen = "0.26"
