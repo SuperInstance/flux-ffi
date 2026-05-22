@@ -1,3 +1,4 @@
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
 use std::os::raw::c_int;
 
 /// Eisenstein integer norm: |a + bω|² = a² - ab + b²
