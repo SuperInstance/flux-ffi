@@ -1,89 +1,139 @@
 # flux-ffi
 
-C FFI layer for FLUX VM math primitives. Provides `#[no_mangle] extern "C"` bindings to constraint-theory and geometry operations used by the FLUX bytecode runtime and across the Cocapn fleet.
+> FFI bindings for the SuperInstance shared LLVM backend — Eisenstein integers, Laman rigidity, holonomy, and Pythagorean encoding
+
+Part of the [SuperInstance](https://github.com/SuperInstance) music constraint theory ecosystem. Provides Rust FFI bindings exposing the C-level mathematical primitives used across the SuperInstance toolchain: Eisenstein integer arithmetic, Laman graph rigidity testing, holonomy checks, Manhattan distance on lattices, and Pythagorean 48-cell spectral encoding.
 
 ## What It Does
 
-Exports math functions as a C-compatible library with an auto-generated header (`include/flux_ffi.h` via cbindgen). These are the low-level primitives that the FLUX VM calls from its constraint opcodes:
+The SuperInstance ecosystem spans 50+ repos across 9 languages, all sharing a common LLVM backend for performance-critical math. **flux-ffi** is the Rust side of that bridge — it exposes C-implemented mathematical functions to Rust code via `extern "C"` FFI, and provides safe Rust wrappers around the raw bindings.
 
-- **Eisenstein integer norm** — lattice distance metric
-- **Laman graph edges / rigidity** — structural rigidity theory
-- **Holonomy check** — closed-loop transform verification
-- **Pythagorean 48-cell encoding** — direction quantization to 48 sectors
-- **Manhattan distance** — L1 norm for integer vectors
-- **Constraint checking** — bound violation counting
-- **Spline interpolation** — linear interpolation along control points
-- **Deadband filter** — sub-threshold noise suppression
+These aren't arbitrary math functions — they're specifically chosen for music constraint theory. **Eisenstein integers** (complex numbers of the form `a + bω` where `ω = e^{2πi/3}`) model triadic harmony because their lattice structure naturally captures voice-leading distances between chords. **Laman graph rigidity** determines whether a set of musical constraints over-constrains the system (a rigid graph) or leaves creative freedom (a flexible one). **Pythagorean 48-cell encoding** maps spectral content into 48 discrete frequency bands rooted in Pythagorean tuning.
+
+## Key Features
+
+- **Eisenstein integer norm** — compute |a + bω| for harmonic distance calculations
+- **Laman graph rigidity** — test if a constraint graph is rigid (2n - 3 edges test)
+- **Holonomy check** — verify path-independence of constraint chains
+- **Manhattan distance** — lattice distance for voice-leading computations
+- **Pythagorean 48-cell encoding** — map spectral content to 48 Pythagorean bands
+- **Safe Rust wrappers** — `extern "C"` bindings with idiomatic Rust API on top
 
 ## Building
 
 ```bash
-cargo build --release
+git clone https://github.com/SuperInstance/flux-ffi.git
+cd flux-ffi
+cargo build                # Debug build (links against C backend)
+cargo build --release      # Optimized
+cargo test                 # Run tests
 ```
 
-Generates `include/flux_ffi.h` and produces both static and shared libraries.
+### Prerequisites
 
-## Usage from C
+- Rust 1.70+ (edition 2021)
+- Clang/LLVM (for C interop)
+- The SuperInstance C shared library (automatically linked)
 
-```c
-#include "flux_ffi.h"
+## Quick Start
 
-// Eisenstein norm: 2² - 2*3 + 3² = 7
-int64_t norm = flux_eisenstein_norm(2, 3);
+### Eisenstein Integer Norm
 
-// Laman edges for 4 vertices: 2*4 - 3 = 5
-int edges = flux_laman_edges(4);
+```rust
+use flux_ffi::eisenstein_norm;
 
-// Rigidity check
-bool rigid = flux_is_rigid(4, 5);  // true
+// |3 + 2ω| where ω = e^{2πi/3}
+let norm = eisenstein_norm(3, 2);
+println!("Eisenstein norm: {}", norm);
+```
 
-// Deadband filter
-double val = flux_deadband_filter(10.3, 10.0, 0.5);  // 10.0 (within band)
+### Laman Graph Rigidity
 
-// Holonomy: sum of transforms must be zero
-int64_t transforms[] = {1, 2, -3, 0};
-bool trivial = flux_holonomy_check(transforms, 4);  // true
+```rust
+use flux_ffi::{laman_graph, is_rigid};
 
-// Constraint violations
-double vals[] = {1.0, 6.0, 3.0, 10.0};
-double bounds[] = {5.0, 5.0, 5.0, 5.0};
-int violated = flux_constraint_check(vals, bounds, 4);  // 2
+let graph = laman_graph(vec![
+    (0, 1), (1, 2), (2, 0),  // Triangle (3 edges, 3 vertices → rigid)
+]);
 
-// Manhattan distance
-int32_t a[] = {0, 0, 0};
-int32_t b[] = {1, 2, 3};
-int64_t dist = flux_manhattan_distance(a, b, 3);  // 6
+if is_rigid(&graph) {
+    println!("Constraint graph is rigid — no creative freedom remaining");
+}
+```
 
-// Spline interpolation between two points
-double pts[] = {0.0, 10.0};
-double mid = flux_spline_interpolate(pts, 0.5, 2);  // 5.0
+### Pythagorean 48-Cell Encoding
+
+```rust
+use flux_ffi::pythagorean_encode;
+
+let spectrum = vec![0.1, 0.5, 0.3, 0.8, 0.2, 0.0, 0.4];
+let encoded = pythagorean_encode(&spectrum);
+println!("48-cell encoding: {:?}", encoded);
+```
+
+### Manhattan Distance
+
+```rust
+use flux_ffi::manhattan_distance;
+
+let dist = manhattan_distance(&[0, 0, 0], &[3, 2, -1]);
+println!("Voice-leading distance: {}", dist);
+```
+
+## Architecture
+
+```
+src/
+├── lib.rs           # Public API + re-exports
+├── eisenstein.rs    # Eisenstein integer operations
+├── laman.rs         # Laman graph rigidity
+├── holonomy.rs      # Holonomy checking
+├── manhattan.rs     # Manhattan/lattice distance
+├── pythagorean.rs   # 48-cell spectral encoding
+└── ffi/
+    └── bindings.rs  # Raw extern "C" bindings (auto-generated)
+```
+
+### FFI Layer
+
+```
+┌──────────────────────┐
+│  Safe Rust API       │  ← What you use
+├──────────────────────┤
+│  Rust wrappers       │  ← Error handling, type conversion
+├──────────────────────┤
+│  extern "C" bindings │  ← Raw FFI calls
+├──────────────────────┤
+│  C shared library    │  ← LLVM-compiled backend
+└──────────────────────┘
 ```
 
 ## API Reference
 
-| Function | Signature | Returns |
-|----------|-----------|---------|
-| `flux_eisenstein_norm` | `(c_int, c_int) → i64` | a² - ab + b² |
-| `flux_laman_edges` | `(c_int) → c_int` | 2n - 3 |
-| `flux_is_rigid` | `(c_int, c_int) → bool` | edges == 2n - 3 |
-| `flux_holonomy_check` | `(*i64, usize) → bool` | sum == 0 |
-| `flux_manhattan_distance` | `(*c_int, *c_int, usize) → i64` | Σ|xᵢ - yᵢ| |
-| `flux_pythagorean48_encode` | `(f64, f64) → c_int` | sector index |
-| `flux_constraint_check` | `(*f64, *f64, usize) → c_int` | violation count |
-| `flux_spline_interpolate` | `(*f64, f64, usize) → f64` | interpolated value |
-| `flux_deadband_filter` | `(f64, f64, f64) → f64` | val or baseline |
+| Function | Signature | Description |
+|---|---|---|
+| `eisenstein_norm` | `(i32, i32) → f64` | Norm of Eisenstein integer a + bω |
+| `laman_graph` | `Vec<(u32,u32)> → LamanGraph` | Construct graph from edge list |
+| `is_rigid` | `&LamanGraph → bool` | Test 2n-3 rigidity condition |
+| `holonomy_check` | `&Path → bool` | Verify path-independence |
+| `manhattan_distance` | `&[i32], &[i32] → i32` | L1 distance on lattice |
+| `pythagorean_encode` | `&[f64] → [f64; 48]` | Map spectrum to 48 Pythagorean cells |
 
-## Running Tests
+## Testing
 
 ```bash
-cargo test
+cargo test                     # All tests
+cargo test eisenstein          # Eisenstein-specific
+cargo test laman               # Rigidity tests
 ```
 
-## Related
+## Related Repos
 
-- [superinstance-ffi](https://github.com/SuperInstance/superinstance-ffi) — Companion FFI crate with WASM support and additional functions (cascade match, spline with 2D control points)
-- [flux-isa](https://github.com/SuperInstance/flux-isa) — FLUX bytecode spec that consumes these primitives
-- [constraint-theory-core](https://github.com/SuperInstance/constraint-theory-core) — The Rust library these bindings wrap
+- [**creative-engine-c**](https://github.com/SuperInstance/creative-engine-c) — C implementation of creative dynamics (consumed via FFI)
+- [**creative-engine-rust**](https://github.com/SuperInstance/creative-engine-rust) — Rust creative dynamics (uses these bindings)
+- [**constraint-toolkit**](https://github.com/SuperInstance/constraint-toolkit) — Uses rigidity testing for constraint validation
+- [**flux-genome**](https://github.com/SuperInstance/flux-genome) — Uses Eisenstein norms in fitness functions
+- [**flux-hyperbolic**](https://github.com/SuperInstance/flux-hyperbolic) — Hyperbolic tradition embeddings
 
 ## License
 
