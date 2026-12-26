@@ -1,139 +1,79 @@
 # flux-ffi
 
-> FFI bindings for the SuperInstance shared LLVM backend — Eisenstein integers, Laman rigidity, holonomy, and Pythagorean encoding
+> Small fleet-math functions with a C ABI — Eisenstein norm, Laman edge count, holonomy sum, Manhattan distance, and a 48-direction lattice code
 
-Part of the [SuperInstance](https://github.com/SuperInstance) music constraint theory ecosystem. Provides Rust FFI bindings exposing the C-level mathematical primitives used across the SuperInstance toolchain: Eisenstein integer arithmetic, Laman graph rigidity testing, holonomy checks, Manhattan distance on lattices, and Pythagorean 48-cell spectral encoding.
+Part of the [SuperInstance](https://github.com/SuperInstance) music constraint theory ecosystem.
 
 ## What It Does
 
-The SuperInstance ecosystem spans 50+ repos across 9 languages, all sharing a common LLVM backend for performance-critical math. **flux-ffi** is the Rust side of that bridge — it exposes C-implemented mathematical functions to Rust code via `extern "C"` FFI, and provides safe Rust wrappers around the raw bindings.
+**flux-ffi** is written in Rust and exports plain `extern "C"` functions, so C (or anything that speaks C) can call them. It builds as a static library, a shared library and a Rust library. The header is `include/flux_ffi.h`.
 
-These aren't arbitrary math functions — they're specifically chosen for music constraint theory. **Eisenstein integers** (complex numbers of the form `a + bω` where `ω = e^{2πi/3}`) model triadic harmony because their lattice structure naturally captures voice-leading distances between chords. **Laman graph rigidity** determines whether a set of musical constraints over-constrains the system (a rigid graph) or leaves creative freedom (a flexible one). **Pythagorean 48-cell encoding** maps spectral content into 48 discrete frequency bands rooted in Pythagorean tuning.
+These functions were chosen with music constraint theory in mind: **Eisenstein integers** (`a + bω`, `ω = e^{2πi/3}`) live on a hexagonal lattice, and **Laman graphs** describe which constraint sets are just enough to be rigid. The functions themselves are plain arithmetic.
 
-## Key Features
+## Install
 
-- **Eisenstein integer norm** — compute |a + bω| for harmonic distance calculations
-- **Laman graph rigidity** — test if a constraint graph is rigid (2n - 3 edges test)
-- **Holonomy check** — verify path-independence of constraint chains
-- **Manhattan distance** — lattice distance for voice-leading computations
-- **Pythagorean 48-cell encoding** — map spectral content to 48 Pythagorean bands
-- **Safe Rust wrappers** — `extern "C"` bindings with idiomatic Rust API on top
+```sh
+cargo add flux-ffi
+```
 
 ## Building
 
-```bash
-git clone https://github.com/SuperInstance/flux-ffi.git
-cd flux-ffi
-cargo build                # Debug build (links against C backend)
-cargo build --release      # Optimized
-cargo test                 # Run tests
+```sh
+cargo build --release   # target/release/libflux_ffi.a and .so
+cargo test
 ```
-
-### Prerequisites
-
-- Rust 1.70+ (edition 2021)
-- Clang/LLVM (for C interop)
-- The SuperInstance C shared library (automatically linked)
 
 ## Quick Start
 
-### Eisenstein Integer Norm
-
 ```rust
-use flux_ffi::eisenstein_norm;
+use flux_ffi::{flux_eisenstein_norm, flux_manhattan_distance};
 
-// |3 + 2ω| where ω = e^{2πi/3}
-let norm = eisenstein_norm(3, 2);
-println!("Eisenstein norm: {}", norm);
+assert_eq!(flux_eisenstein_norm(3, 2), 7);
+
+let (a, b) = ([0, 0, 0], [3, 2, -1]);
+// SAFETY: both pointers come from arrays of length 3.
+let dist = unsafe { flux_manhattan_distance(a.as_ptr(), b.as_ptr(), 3) };
+assert_eq!(dist, 6);
 ```
 
-### Laman Graph Rigidity
+From C:
 
-```rust
-use flux_ffi::{laman_graph, is_rigid};
+```c
+#include "flux_ffi.h"
 
-let graph = laman_graph(vec![
-    (0, 1), (1, 2), (2, 0),  // Triangle (3 edges, 3 vertices → rigid)
-]);
-
-if is_rigid(&graph) {
-    println!("Constraint graph is rigid — no creative freedom remaining");
+int main(void) {
+    double v[] = {1.0, 6.0}, b[] = {5.0, 5.0};
+    return flux_constraint_check(v, b, 2); /* 1 violation */
 }
 ```
 
-### Pythagorean 48-Cell Encoding
+## API
 
-```rust
-use flux_ffi::pythagorean_encode;
+| Function | What it returns |
+|---|---|
+| `flux_eisenstein_norm(a, b)` | a² − ab + b²; -1 if it does not fit |
+| `flux_laman_edges(n)` | 2n − 3 (0 for n = 0 or 1); -1 if negative or too large |
+| `flux_edge_count_is_laman(n, e)` | whether `e` equals that count. A necessary condition only: it does **not** test rigidity |
+| `flux_holonomy_check(t, len)` | whether the values sum to exactly zero; false if missing or empty |
+| `flux_manhattan_distance(a, b, len)` | L1 distance; -1 if missing or too large |
+| `flux_pythagorean48_encode(x, y)` | `r²·48 + sector` for the rounded point, sector 0–47; -1 if not representable. Not unique per point |
+| `flux_constraint_check(v, b, len)` | number of `v[i] <= b[i]` that do not hold (NaN does not hold); -1 if missing or empty |
+| `flux_spline_interpolate(p, t, n)` | piecewise **linear** interpolation; NaN if missing |
+| `flux_deadband_filter(v, base, th)` | `v` if more than `th` from `base`, else `base`; NaN for NaN or negative input threshold |
 
-let spectrum = vec![0.1, 0.5, 0.3, 0.8, 0.2, 0.0, 0.4];
-let encoded = pythagorean_encode(&spectrum);
-println!("48-cell encoding: {:?}", encoded);
-```
-
-### Manhattan Distance
-
-```rust
-use flux_ffi::manhattan_distance;
-
-let dist = manhattan_distance(&[0, 0, 0], &[3, 2, -1]);
-println!("Voice-leading distance: {}", dist);
-```
-
-## Architecture
-
-```
-src/
-├── lib.rs           # Public API + re-exports
-├── eisenstein.rs    # Eisenstein integer operations
-├── laman.rs         # Laman graph rigidity
-├── holonomy.rs      # Holonomy checking
-├── manhattan.rs     # Manhattan/lattice distance
-├── pythagorean.rs   # 48-cell spectral encoding
-└── ffi/
-    └── bindings.rs  # Raw extern "C" bindings (auto-generated)
-```
-
-### FFI Layer
-
-```
-┌──────────────────────┐
-│  Safe Rust API       │  ← What you use
-├──────────────────────┤
-│  Rust wrappers       │  ← Error handling, type conversion
-├──────────────────────┤
-│  extern "C" bindings │  ← Raw FFI calls
-├──────────────────────┤
-│  C shared library    │  ← LLVM-compiled backend
-└──────────────────────┘
-```
-
-## API Reference
-
-| Function | Signature | Description |
-|---|---|---|
-| `eisenstein_norm` | `(i32, i32) → f64` | Norm of Eisenstein integer a + bω |
-| `laman_graph` | `Vec<(u32,u32)> → LamanGraph` | Construct graph from edge list |
-| `is_rigid` | `&LamanGraph → bool` | Test 2n-3 rigidity condition |
-| `holonomy_check` | `&Path → bool` | Verify path-independence |
-| `manhattan_distance` | `&[i32], &[i32] → i32` | L1 distance on lattice |
-| `pythagorean_encode` | `&[f64] → [f64; 48]` | Map spectrum to 48 Pythagorean cells |
-
-## Testing
-
-```bash
-cargo test                     # All tests
-cargo test eisenstein          # Eisenstein-specific
-cargo test laman               # Rigidity tests
-```
+Functions that take pointers are `unsafe` in Rust: the memory must really hold `len` values. Null, misaligned and impossibly long inputs are refused.
 
 ## Related Repos
 
-- [**creative-engine-c**](https://github.com/SuperInstance/creative-engine-c) — C implementation of creative dynamics (consumed via FFI)
-- [**creative-engine-rust**](https://github.com/SuperInstance/creative-engine-rust) — Rust creative dynamics (uses these bindings)
-- [**constraint-toolkit**](https://github.com/SuperInstance/constraint-toolkit) — Uses rigidity testing for constraint validation
-- [**flux-genome**](https://github.com/SuperInstance/flux-genome) — Uses Eisenstein norms in fitness functions
-- [**flux-hyperbolic**](https://github.com/SuperInstance/flux-hyperbolic) — Hyperbolic tradition embeddings
+- [**creative-engine-c**](https://github.com/SuperInstance/creative-engine-c) — C implementation of creative dynamics
+- [**creative-engine-rust**](https://github.com/SuperInstance/creative-engine-rust) — Rust creative dynamics
+- [**constraint-toolkit**](https://github.com/SuperInstance/constraint-toolkit) — constraint validation
+- [**flux-genome**](https://github.com/SuperInstance/flux-genome)
+- [**flux-hyperbolic**](https://github.com/SuperInstance/flux-hyperbolic) — hyperbolic tradition embeddings
+
+## Version history
+
+- **0.2.0** — pointer functions are `unsafe`; missing or impossible input no longer passes. See `CHANGELOG.md`; release dates: see crates.io.
 
 ## License
 
