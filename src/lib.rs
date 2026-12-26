@@ -12,7 +12,9 @@ pub extern "C" fn flux_eisenstein_norm(a: c_int, b: c_int) -> i64 {
 /// Laman graph edges: 2n - 3 for n >= 2
 #[no_mangle]
 pub extern "C" fn flux_laman_edges(vertices: c_int) -> c_int {
-    if vertices < 2 { return 0; }
+    if vertices < 2 {
+        return 0;
+    }
     2 * vertices - 3
 }
 
@@ -44,7 +46,8 @@ pub extern "C" fn flux_manhattan_distance(a: *const c_int, b: *const c_int, len:
     }
     let sa = unsafe { std::slice::from_raw_parts(a, len) };
     let sb = unsafe { std::slice::from_raw_parts(b, len) };
-    sa.iter().zip(sb.iter())
+    sa.iter()
+        .zip(sb.iter())
         .map(|(&x, &y)| (x as i64 - y as i64).abs())
         .sum()
 }
@@ -61,26 +64,33 @@ pub extern "C" fn flux_pythagorean48_encode(x: f64, y: f64) -> c_int {
     }
     // 48-fold symmetry: atan2 maps to 0..47 sectors
     let angle = (iy as f64).atan2(ix as f64);
-    let sector = ((angle + std::f64::consts::PI) / (2.0 * std::f64::consts::PI / 48.0)).round() as i32;
+    let sector =
+        ((angle + std::f64::consts::PI) / (2.0 * std::f64::consts::PI / 48.0)).round() as i32;
     radius * 48 + sector
 }
 
 /// Count how many constraints are violated: values[i] > bounds[i]
 #[no_mangle]
-pub extern "C" fn flux_constraint_check(values: *const f64, bounds: *const f64, len: usize) -> c_int {
+pub extern "C" fn flux_constraint_check(
+    values: *const f64,
+    bounds: *const f64,
+    len: usize,
+) -> c_int {
     if values.is_null() || bounds.is_null() || len == 0 {
         return 0;
     }
     let sv = unsafe { std::slice::from_raw_parts(values, len) };
     let sb = unsafe { std::slice::from_raw_parts(bounds, len) };
-    sv.iter().zip(sb.iter())
-        .filter(|(&v, &b)| v > b)
-        .count() as c_int
+    sv.iter().zip(sb.iter()).filter(|(&v, &b)| v > b).count() as c_int
 }
 
 /// Simple linear interpolation along control points at parameter t ∈ [0,1]
 #[no_mangle]
-pub extern "C" fn flux_spline_interpolate(control_points: *const f64, t: f64, n_points: usize) -> f64 {
+pub extern "C" fn flux_spline_interpolate(
+    control_points: *const f64,
+    t: f64,
+    n_points: usize,
+) -> f64 {
     if control_points.is_null() || n_points == 0 {
         return 0.0;
     }
@@ -144,10 +154,10 @@ mod tests {
     // --- Is rigid ---
     #[test]
     fn test_is_rigid_laman() {
-        assert!(flux_is_rigid(4, 5));   // 2*4-3 = 5
-        assert!(flux_is_rigid(2, 1));    // 2*2-3 = 1
-        assert!(!flux_is_rigid(4, 4));   // under-constrained
-        assert!(!flux_is_rigid(4, 6));   // over-constrained
+        assert!(flux_is_rigid(4, 5)); // 2*4-3 = 5
+        assert!(flux_is_rigid(2, 1)); // 2*2-3 = 1
+        assert!(!flux_is_rigid(4, 4)); // under-constrained
+        assert!(!flux_is_rigid(4, 6)); // over-constrained
     }
 
     #[test]
@@ -208,14 +218,20 @@ mod tests {
     fn test_constraint_check_none_violated() {
         let values: [f64; 3] = [1.0, 2.0, 3.0];
         let bounds: [f64; 3] = [5.0, 5.0, 5.0];
-        assert_eq!(flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 3), 0);
+        assert_eq!(
+            flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 3),
+            0
+        );
     }
 
     #[test]
     fn test_constraint_check_some_violated() {
         let values: [f64; 4] = [1.0, 6.0, 3.0, 10.0];
         let bounds: [f64; 4] = [5.0, 5.0, 5.0, 5.0];
-        assert_eq!(flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 4), 2);
+        assert_eq!(
+            flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 4),
+            2
+        );
     }
 
     // --- Spline interpolate ---
