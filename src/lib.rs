@@ -1,114 +1,202 @@
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
+//! Small fleet-math functions with a C ABI.
+//!
+//! No function panics. An answer that is not known is `-1`, `false` or NaN, as
+//! each function says.
+//!
+//! The functions that read through a pointer are `unsafe`. They reject a null or
+//! misaligned pointer and a length whose byte size passes `isize::MAX`, but they
+//! cannot check that the memory is really there: that is the caller's promise.
+//!
+//! ```compile_fail
+//! // Reading through a raw pointer needs `unsafe`.
+//! flux_ffi::flux_holonomy_check(8 as *const i64, 4);
+//! ```
+
 use std::os::raw::c_int;
 
-/// Eisenstein integer norm: |a + bω|² = a² - ab + b²
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
+/// Borrow `len` values, or `None` if the pointer or length cannot be a slice.
+///
+/// # Safety
+/// If `ptr` is non-null and aligned, it must point to `len` initialised values
+/// in one allocation that nobody writes to while the slice is in use.
+unsafe fn slice<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
+    let fits = len <= isize::MAX as usize / std::mem::size_of::<T>();
+    let aligned = ptr as usize & (std::mem::align_of::<T>() - 1) == 0;
+    if ptr.is_null() || !aligned || !fits {
+        return None;
+    }
+    // SAFETY: non-null, aligned and at most isize::MAX bytes, checked above;
+    // the caller promises the memory itself (see this function's contract).
+    Some(unsafe { std::slice::from_raw_parts(ptr, len) })
+}
+
+/// Eisenstein integer norm: a² - ab + b².
+///
+/// Returns -1 if the norm does not fit in `int64_t`.
 #[no_mangle]
 pub extern "C" fn flux_eisenstein_norm(a: c_int, b: c_int) -> i64 {
-    let a = a as i64;
-    let b = b as i64;
-    a * a - a * b + b * b
+    let (a, b) = (i128::from(a), i128::from(b));
+    i64::try_from(a * a - a * b + b * b).unwrap_or(-1)
 }
 
-/// Laman graph edges: 2n - 3 for n >= 2
+/// Edge count of a minimally rigid (Laman) graph in the plane: 2n - 3.
+///
+/// Returns 0 for 0 or 1 vertices, and -1 for a negative count or if 2n - 3 does
+/// not fit in `int`.
 #[no_mangle]
 pub extern "C" fn flux_laman_edges(vertices: c_int) -> c_int {
-    if vertices < 2 {
-        return 0;
+    match vertices {
+        0 | 1 => 0,
+        n if n < 0 => -1,
+        n => c_int::try_from(2 * i64::from(n) - 3).unwrap_or(-1),
     }
-    2 * vertices - 3
 }
 
-/// Check if (vertices, edges) satisfies Laman rigidity condition
+/// Whether the edge count equals the Laman count (2n - 3, or 0 below 2 vertices).
+///
+/// This is a necessary condition for minimal rigidity, not a sufficient one: it
+/// never looks at which vertices the edges join.
 #[no_mangle]
-pub extern "C" fn flux_is_rigid(vertices: c_int, edges: c_int) -> bool {
-    if vertices < 2 {
-        return edges == 0;
-    }
-    edges == 2 * vertices - 3
+pub extern "C" fn flux_edge_count_is_laman(vertices: c_int, edges: c_int) -> bool {
+    let want = flux_laman_edges(vertices);
+    want >= 0 && edges == want
 }
 
-/// Holonomy check: sum of transforms should be identity (zero for our encoding)
+/// Whether the values sum to zero. The sum is exact.
+///
+/// Returns false for a null or unusable pointer and for `len == 0`.
+///
+/// # Safety
+/// A non-null, aligned `transforms` must point to `len` readable `int64_t`.
 #[no_mangle]
-pub extern "C" fn flux_holonomy_check(transforms: *const i64, len: usize) -> bool {
-    if transforms.is_null() || len == 0 {
-        return true;
+pub unsafe extern "C" fn flux_holonomy_check(transforms: *const i64, len: usize) -> bool {
+    // SAFETY: the caller's contract is the one `slice` asks for.
+    match unsafe { slice(transforms, len) } {
+        Some(t) if !t.is_empty() => t.iter().map(|&x| i128::from(x)).sum::<i128>() == 0,
+        _ => false,
     }
-    let slice = unsafe { std::slice::from_raw_parts(transforms, len) };
-    // Holonomy trivial if sum is zero
-    slice.iter().sum::<i64>() == 0
 }
 
-/// Manhattan (L1) distance between two integer vectors
+/// Manhattan (L1) distance between two integer vectors.
+///
+/// Returns -1 for a null or unusable pointer, or if the sum does not fit in
+/// `int64_t`. Two vectors of length 0 are at distance 0.
+///
+/// # Safety
+/// Non-null, aligned `a` and `b` must each point to `len` readable `int`.
 #[no_mangle]
-pub extern "C" fn flux_manhattan_distance(a: *const c_int, b: *const c_int, len: usize) -> i64 {
-    if a.is_null() || b.is_null() || len == 0 {
-        return 0;
-    }
-    let sa = unsafe { std::slice::from_raw_parts(a, len) };
-    let sb = unsafe { std::slice::from_raw_parts(b, len) };
-    sa.iter()
-        .zip(sb.iter())
-        .map(|(&x, &y)| (x as i64 - y as i64).abs())
-        .sum()
+pub unsafe extern "C" fn flux_manhattan_distance(
+    a: *const c_int,
+    b: *const c_int,
+    len: usize,
+) -> i64 {
+    // SAFETY: the caller's contract is the one `slice` asks for, for both.
+    let (Some(a), Some(b)) = (unsafe { slice(a, len) }, unsafe { slice(b, len) }) else {
+        return -1;
+    };
+    a.iter()
+        .zip(b)
+        .try_fold(0i64, |sum, (&x, &y)| {
+            sum.checked_add((i64::from(x) - i64::from(y)).abs())
+        })
+        .unwrap_or(-1)
 }
 
-/// Pythagorean 48-cell encoding: maps (x,y) to a lattice index
+/// Code for the lattice point nearest (x, y): `r2 * 48 + sector`.
+///
+/// `r2` is the squared length of the rounded point and `sector` (0..=47) is the
+/// nearest of 48 equal directions, counted from the negative x axis. The origin
+/// is 0. Different points can share a code.
+///
+/// Returns -1 for NaN or infinite input, or if the code does not fit in `int`.
 #[no_mangle]
 pub extern "C" fn flux_pythagorean48_encode(x: f64, y: f64) -> c_int {
-    // Quantize to integer lattice, compute sector and radius
-    let ix = x.round() as i32;
-    let iy = y.round() as i32;
-    let radius = (ix * ix + iy * iy) as i32;
-    if radius == 0 {
+    if !x.is_finite() || !y.is_finite() {
+        return -1;
+    }
+    // Adding 0.0 turns -0.0 into 0.0, which atan2 would otherwise tell apart.
+    let (x, y) = (x.round() + 0.0, y.round() + 0.0);
+    let r2 = x * x + y * y;
+    if r2 == 0.0 {
         return 0;
     }
-    // 48-fold symmetry: atan2 maps to 0..47 sectors
-    let angle = (iy as f64).atan2(ix as f64);
-    let sector =
-        ((angle + std::f64::consts::PI) / (2.0 * std::f64::consts::PI / 48.0)).round() as i32;
-    radius * 48 + sector
+    if r2 * 48.0 + 47.0 > f64::from(c_int::MAX) {
+        return -1;
+    }
+    let turn = (y.atan2(x) + std::f64::consts::PI) / std::f64::consts::TAU;
+    let sector = (turn * 48.0).round() as c_int % 48;
+    r2 as c_int * 48 + sector
 }
 
-/// Count how many constraints are violated: values[i] > bounds[i]
+/// Count the constraints `values[i] <= bounds[i]` that do not hold.
+///
+/// A NaN on either side counts as a violation. Returns -1 ("not known") for a
+/// null or unusable pointer and for `len == 0`. Counts above `INT_MAX` are
+/// reported as `INT_MAX`.
+///
+/// # Safety
+/// Non-null, aligned `values` and `bounds` must each point to `len` readable
+/// `double`.
 #[no_mangle]
-pub extern "C" fn flux_constraint_check(
+pub unsafe extern "C" fn flux_constraint_check(
     values: *const f64,
     bounds: *const f64,
     len: usize,
 ) -> c_int {
-    if values.is_null() || bounds.is_null() || len == 0 {
-        return 0;
+    // SAFETY: the caller's contract is the one `slice` asks for, for both.
+    let (Some(v), Some(b)) = (unsafe { slice(values, len) }, unsafe { slice(bounds, len) }) else {
+        return -1;
+    };
+    if len == 0 {
+        return -1;
     }
-    let sv = unsafe { std::slice::from_raw_parts(values, len) };
-    let sb = unsafe { std::slice::from_raw_parts(bounds, len) };
-    sv.iter().zip(sb.iter()).filter(|(&v, &b)| v > b).count() as c_int
+    let holds = |(v, b): &(&f64, &f64)| v <= b;
+    let bad = v.iter().zip(b).filter(|pair| !holds(pair)).count();
+    c_int::try_from(bad).unwrap_or(c_int::MAX)
 }
 
-/// Simple linear interpolation along control points at parameter t ∈ [0,1]
+/// Piecewise linear interpolation through control points, `t` clamped to [0, 1].
+///
+/// Returns NaN for a null or unusable pointer, no points, or a NaN `t`.
+///
+/// # Safety
+/// A non-null, aligned `control_points` must point to `n_points` readable
+/// `double`.
 #[no_mangle]
-pub extern "C" fn flux_spline_interpolate(
+pub unsafe extern "C" fn flux_spline_interpolate(
     control_points: *const f64,
     t: f64,
     n_points: usize,
 ) -> f64 {
-    if control_points.is_null() || n_points == 0 {
-        return 0.0;
+    // SAFETY: the caller's contract is the one `slice` asks for.
+    let Some(p) = (unsafe { slice(control_points, n_points) }) else {
+        return f64::NAN;
+    };
+    if p.is_empty() || t.is_nan() {
+        return f64::NAN;
     }
-    if n_points == 1 {
-        return unsafe { *control_points };
+    let at = t.clamp(0.0, 1.0) * (p.len() - 1) as f64;
+    let lo = (at as usize).min(p.len() - 1);
+    let frac = at - lo as f64;
+    if frac <= 0.0 || lo + 1 == p.len() {
+        return p[lo];
     }
-    let slice = unsafe { std::slice::from_raw_parts(control_points, n_points) };
-    let t_clamped = t.clamp(0.0, 1.0);
-    let idx = t_clamped * (n_points - 1) as f64;
-    let lo = idx.floor() as usize;
-    let hi = (lo + 1).min(n_points - 1);
-    let frac = idx - lo as f64;
-    slice[lo] * (1.0 - frac) + slice[hi] * frac
+    p[lo] * (1.0 - frac) + p[lo + 1] * frac
 }
 
-/// Deadband filter: return value if |value - baseline| > threshold, else baseline
+/// Deadband filter: `value` if it is more than `threshold` from `baseline`,
+/// else `baseline`.
+///
+/// Returns NaN if any input is NaN or `threshold` is negative.
 #[no_mangle]
 pub extern "C" fn flux_deadband_filter(value: f64, baseline: f64, threshold: f64) -> f64 {
+    if value.is_nan() || baseline.is_nan() || threshold.is_nan() || threshold < 0.0 {
+        return f64::NAN;
+    }
     if (value - baseline).abs() > threshold {
         value
     } else {
@@ -118,6 +206,7 @@ pub extern "C" fn flux_deadband_filter(value: f64, baseline: f64, threshold: f64
 
 #[cfg(test)]
 mod tests {
+    #![allow(unused_unsafe)]
     use super::*;
 
     // --- Eisenstein norm ---
@@ -154,35 +243,35 @@ mod tests {
     // --- Is rigid ---
     #[test]
     fn test_is_rigid_laman() {
-        assert!(flux_is_rigid(4, 5)); // 2*4-3 = 5
-        assert!(flux_is_rigid(2, 1)); // 2*2-3 = 1
-        assert!(!flux_is_rigid(4, 4)); // under-constrained
-        assert!(!flux_is_rigid(4, 6)); // over-constrained
+        assert!(flux_edge_count_is_laman(4, 5)); // 2*4-3 = 5
+        assert!(flux_edge_count_is_laman(2, 1)); // 2*2-3 = 1
+        assert!(!flux_edge_count_is_laman(4, 4)); // under-constrained
+        assert!(!flux_edge_count_is_laman(4, 6)); // over-constrained
     }
 
     #[test]
     fn test_is_rigid_trivial() {
-        assert!(flux_is_rigid(0, 0));
-        assert!(flux_is_rigid(1, 0));
-        assert!(!flux_is_rigid(1, 1));
+        assert!(flux_edge_count_is_laman(0, 0));
+        assert!(flux_edge_count_is_laman(1, 0));
+        assert!(!flux_edge_count_is_laman(1, 1));
     }
 
     // --- Holonomy check ---
     #[test]
     fn test_holonomy_trivial() {
-        assert!(flux_holonomy_check(std::ptr::null(), 0));
+        assert!(!unsafe { flux_holonomy_check(std::ptr::null(), 0) });
     }
 
     #[test]
     fn test_holonomy_zero_sum() {
         let transforms: [i64; 4] = [1, 2, -3, 0];
-        assert!(flux_holonomy_check(transforms.as_ptr(), 4));
+        assert!(unsafe { flux_holonomy_check(transforms.as_ptr(), 4) });
     }
 
     #[test]
     fn test_holonomy_nonzero() {
         let transforms: [i64; 3] = [1, 2, 3];
-        assert!(!flux_holonomy_check(transforms.as_ptr(), 3));
+        assert!(!unsafe { flux_holonomy_check(transforms.as_ptr(), 3) });
     }
 
     // --- Manhattan distance ---
@@ -190,14 +279,20 @@ mod tests {
     fn test_manhattan_identity() {
         let a: [i32; 3] = [1, 2, 3];
         let b: [i32; 3] = [1, 2, 3];
-        assert_eq!(flux_manhattan_distance(a.as_ptr(), b.as_ptr(), 3), 0);
+        assert_eq!(
+            unsafe { flux_manhattan_distance(a.as_ptr(), b.as_ptr(), 3) },
+            0
+        );
     }
 
     #[test]
     fn test_manhattan_basic() {
         let a: [i32; 3] = [0, 0, 0];
         let b: [i32; 3] = [1, 2, 3];
-        assert_eq!(flux_manhattan_distance(a.as_ptr(), b.as_ptr(), 3), 6);
+        assert_eq!(
+            unsafe { flux_manhattan_distance(a.as_ptr(), b.as_ptr(), 3) },
+            6
+        );
     }
 
     // --- Pythagorean 48 ---
@@ -219,7 +314,7 @@ mod tests {
         let values: [f64; 3] = [1.0, 2.0, 3.0];
         let bounds: [f64; 3] = [5.0, 5.0, 5.0];
         assert_eq!(
-            flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 3),
+            unsafe { flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 3) },
             0
         );
     }
@@ -229,7 +324,7 @@ mod tests {
         let values: [f64; 4] = [1.0, 6.0, 3.0, 10.0];
         let bounds: [f64; 4] = [5.0, 5.0, 5.0, 5.0];
         assert_eq!(
-            flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 4),
+            unsafe { flux_constraint_check(values.as_ptr(), bounds.as_ptr(), 4) },
             2
         );
     }
@@ -238,21 +333,21 @@ mod tests {
     #[test]
     fn test_spline_single_point() {
         let pts: [f64; 1] = [42.0];
-        assert!((flux_spline_interpolate(pts.as_ptr(), 0.5, 1) - 42.0).abs() < 1e-10);
+        assert!((unsafe { flux_spline_interpolate(pts.as_ptr(), 0.5, 1) } - 42.0).abs() < 1e-10);
     }
 
     #[test]
     fn test_spline_two_points() {
         let pts: [f64; 2] = [0.0, 10.0];
-        assert!((flux_spline_interpolate(pts.as_ptr(), 0.0, 2) - 0.0).abs() < 1e-10);
-        assert!((flux_spline_interpolate(pts.as_ptr(), 1.0, 2) - 10.0).abs() < 1e-10);
-        assert!((flux_spline_interpolate(pts.as_ptr(), 0.5, 2) - 5.0).abs() < 1e-10);
+        assert!((unsafe { flux_spline_interpolate(pts.as_ptr(), 0.0, 2) } - 0.0).abs() < 1e-10);
+        assert!((unsafe { flux_spline_interpolate(pts.as_ptr(), 1.0, 2) } - 10.0).abs() < 1e-10);
+        assert!((unsafe { flux_spline_interpolate(pts.as_ptr(), 0.5, 2) } - 5.0).abs() < 1e-10);
     }
 
     #[test]
     fn test_spline_three_points() {
         let pts: [f64; 3] = [0.0, 10.0, 20.0];
-        assert!((flux_spline_interpolate(pts.as_ptr(), 0.25, 3) - 5.0).abs() < 1e-10);
+        assert!((unsafe { flux_spline_interpolate(pts.as_ptr(), 0.25, 3) } - 5.0).abs() < 1e-10);
     }
 
     // --- Deadband filter ---
