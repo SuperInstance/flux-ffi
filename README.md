@@ -75,6 +75,23 @@ Functions that take pointers are `unsafe` in Rust: the memory must really hold `
 
 - **0.2.0** — pointer functions are `unsafe`; missing or impossible input no longer passes. See `CHANGELOG.md`; release dates: see crates.io.
 
+## Installation
+
+```toml
+[dependencies]
+flux-ffi = "0.2"
+```
+
+## Limitations
+
+This is a 0.x research-grade crate: the API may change between minor versions, and it has not been independently audited. Where results are numerical, they are computed in floating point with tolerances, so validate against your own references before relying on them in production.
+
+## Links
+
+- API docs: https://docs.rs/flux-ffi
+- crates.io: https://crates.io/crates/flux-ffi
+- Sibling crate: [flux-fracture](https://crates.io/crates/flux-fracture)
+
 ## License
 
 MIT
