@@ -1,6 +1,6 @@
 [package]
 name = "flux-ffi"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Unified C FFI layer for fleet math functions"
 homepage = "https://github.com/SuperInstance/flux-ffi"
